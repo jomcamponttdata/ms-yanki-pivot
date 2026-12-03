@@ -1,0 +1,290 @@
+{
+  "info": {
+    "_postman_id": "d48c7612-68bb-4e4e-a417-d0eb22e5df41",
+    "name": "ms-yanki - Part III",
+    "description": "Parte III requests routed through API Gateway with Keycloak Bearer authentication from the Banking Local environment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Create source wallet",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Wallet created', () => pm.expect(pm.response.code).to.equal(201));",
+              "pm.environment.set('sourceWalletId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/yanki/wallets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "yanki",
+            "wallets"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"documentType\": \"DNI\",\n  \"documentNumber\": \"{{sourceDoc}}\",\n  \"phoneNumber\": \"{{sourcePhone}}\",\n  \"imei\": \"{{sourceImei}}\",\n  \"email\": \"source@example.com\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "02 - Create destination wallet",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Wallet created', () => pm.expect(pm.response.code).to.equal(201));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/yanki/wallets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "yanki",
+            "wallets"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"documentType\": \"CEX\",\n  \"documentNumber\": \"{{destDoc}}\",\n  \"phoneNumber\": \"{{destPhone}}\",\n  \"imei\": \"{{destImei}}\",\n  \"email\": \"dest@example.com\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "03 - Find source wallet by phone",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Lookup by phone works', () => pm.expect(pm.response.code).to.equal(200));",
+              "pm.test('Wallet has a phone number', () => pm.expect(pm.response.json().phoneNumber).to.be.a('string'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/yanki/wallets/by-phone/{{sourcePhone}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "yanki",
+            "wallets",
+            "by-phone",
+            "{{sourcePhone}}"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "04 - Associate debit card",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Card association accepted', () => pm.expect(pm.response.code).to.be.oneOf([200,201,422]));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/yanki/wallets/{{sourceWalletId}}/debit-card",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "yanki",
+            "wallets",
+            "{{sourceWalletId}}",
+            "debit-card"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cardId\": \"{{debitCardId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "05 - Reject transfer with insufficient funds",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Insufficient funds rejected', () => pm.expect(pm.response.code).to.be.oneOf([400,422]));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/yanki/wallets/{{sourceWalletId}}/transfers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "yanki",
+            "wallets",
+            "{{sourceWalletId}}",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"destinationPhoneNumber\": \"{{destPhone}}\",\n  \"amount\": 100,\n  \"currency\": \"PEN\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "sourceDoc",
+      "value": "48572144"
+    },
+    {
+      "key": "sourcePhone",
+      "value": "51953355394"
+    },
+    {
+      "key": "sourceImei",
+      "value": "143296439695915"
+    },
+    {
+      "key": "destDoc",
+      "value": "15398590"
+    },
+    {
+      "key": "destPhone",
+      "value": "51989294140"
+    },
+    {
+      "key": "destImei",
+      "value": "609837040935398"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  }
+}

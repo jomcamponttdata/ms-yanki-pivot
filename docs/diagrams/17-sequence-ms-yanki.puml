@@ -1,0 +1,58 @@
+@startuml 17-sequence-ms-yanki
+title ms-yanki - secuencia Parte III (final)
+
+actor "Postman" as User
+participant "YankiController" as Ctrl
+participant "WalletApplicationService" as Svc
+participant "RedisWalletPhoneCacheAdapter" as Cache
+database "PostgreSQL yanki_db" as DB
+queue "Kafka" as Kafka
+participant "StreamBridge (boundedElastic)" as Bridge
+
+== 1. Registro de wallet (sin cliente bancario) ==
+User -> Ctrl : POST /api/v1/yanki/wallets
+Ctrl -> Svc : create(CreateWalletCommand)
+Svc -> DB : INSERT wallets (version = null desde factory)
+Svc -> Cache : SET yanki:wallet-phone:{phone} (TTL)
+Svc -> Bridge : publishWalletCreated
+Bridge -> Kafka : banking.yanki.wallet.created.v1
+Ctrl --> User : 201 Wallet
+
+== 2. Busqueda por celular (cache-aside) ==
+User -> Ctrl : GET /api/v1/yanki/wallets/by-phone/{phone}
+Ctrl -> Svc : findByPhoneNumber(phone)
+Svc -> Cache : findWalletId(phone)
+alt hit
+  Cache --> Svc : walletId
+else miss / TTL expirado
+  Cache -> DB : SELECT by phone_number
+  Cache -> Cache : repuebla Redis
+end
+Svc --> User : 200 Wallet
+
+== 3. Asociacion a tarjeta de debito ==
+Kafka ->> Svc : banking.debit-card.created.v1 (DebitCardCreatedConsumer)
+Svc -> DB : INSERT debit_card_snapshots (template.insert)
+User -> Ctrl : POST /api/v1/yanki/wallets/{id}/debit-card {cardId}
+Ctrl -> Svc : associate(command)
+Svc -> DB : SELECT snapshot por cardId
+alt no existe
+  Svc --> User : 404 Debit card snapshot not found
+else existe
+  Svc -> DB : UPDATE wallets con cardId/accountId
+  Svc -> Bridge : publishWalletAssociated
+  Svc --> User : 200 Wallet
+end
+
+== 4. Transferencia por telefono ==
+User -> Ctrl : POST /api/v1/yanki/wallets/{id}/transfers
+Ctrl -> Svc : transfer(command)
+Svc -> DB : UPDATE sender y receiver en transaccion
+Svc -> Bridge : publishTransferRequested
+Bridge -> Kafka : banking.yanki.transfer-requested.v1
+alt saldo insuficiente
+  Svc --> User : 422 Insufficient wallet balance
+else exito
+  Svc --> User : 201 TransferReceipt
+end
+@enduml

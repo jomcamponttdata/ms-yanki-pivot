@@ -1,0 +1,65 @@
+spring:
+  application:
+    name: yanki-service
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  cloud:
+    function:
+      definition: debitCardIn
+    stream:
+      kafka:
+        binder:
+          configuration:
+            useNativeDecoding: true
+        bindings:
+          debitCardIn-in-0:
+            consumer:
+              autoOffsetReset: earliest
+      bindings:
+        walletCreatedOut-out-0:
+          destination: banking.yanki.wallet.created.v1
+        transferRequestedOut-out-0:
+          destination: banking.yanki.transfer-requested.v1
+        walletAssociatedOut-out-0:
+          destination: banking.yanki.wallet-associated.v1
+        debitCardIn-in-0:
+          destination: banking.debit-card.created.v1
+          group: ${YANKI_DEBIT_CARD_GROUP:yanki-debit-card}
+          consumer:
+            autoOffsetReset: earliest
+  r2dbc:
+    url: ${YANKI_R2DBC_URL:r2dbc:postgresql://localhost:5432/yanki_db}
+    username: ${YANKI_DB_USERNAME:banking}
+    password: ${YANKI_DB_PASSWORD:banking}
+  sql:
+    init:
+      mode: always
+server:
+  port: ${YANKI_SERVICE_PORT:8088}
+yanki:
+  default-currency: ${YANKI_DEFAULT_CURRENCY:PEN}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+logging:
+  level:
+    com.pivot.banking.yanki: INFO
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+banking:
+  cache:
+    wallet-phone-ttl: ${WALLET_PHONE_TTL:7d}

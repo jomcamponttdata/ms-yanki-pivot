@@ -1,0 +1,357 @@
+openapi: 3.0.3
+info:
+  title: ms-yanki API
+  version: 1.0.0
+  description: |
+    Yanki mobile wallet: registration without a bank customer, phone-number payments and
+    association of the wallet to the primary account of a bank debit card.
+
+    Conventions:
+    - Amounts are decimals with two fraction digits (`multipleOf: 0.01`) plus an ISO 4217
+      `currency`. Generators must map them to BigDecimal, never to floating point.
+    - Errors follow RFC 7807 (`application/problem+json`): 400 validation, 404 not found,
+      409 concurrent modification, 422 business rule violated.
+    - Registration needs only a document type and number, a cell phone number, an IMEI and an
+      email. No bank customer record is required.
+    - Transfers and card association are identified by the wallet, never by a customer header.
+      The gateway may strip X-Customer-Id; this service does not read it.
+    - The service never calls other microservices by REST. Debit cards arrive as the
+      banking.debit-card.created.v1 Kafka event. It publishes banking.yanki.wallet.created.v1,
+      banking.yanki.transfer-requested.v1 and banking.yanki.wallet-associated.v1.
+servers:
+  - url: http://localhost:8088
+    description: ms-yanki (local)
+
+tags:
+  - name: Yanki
+    description: Mobile wallet registration, phone lookup, transfers and debit card association
+
+paths:
+  /api/v1/yanki/wallets:
+    post:
+      tags: [Yanki]
+      operationId: createWallet
+      summary: Register a Yanki wallet
+      description: |
+        Creates a wallet from the document, cell phone, IMEI and email only. No ms-customer
+        lookup or REST call is performed and the initial balance is zero. Publishes
+        banking.yanki.wallet.created.v1 after the row is persisted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletCreateRequest'
+      responses:
+        '201':
+          description: Wallet registered
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/BusinessRuleViolation'
+  /api/v1/yanki/wallets/by-phone/{phoneNumber}:
+    parameters:
+      - $ref: '#/components/parameters/PhoneNumber'
+    get:
+      tags: [Yanki]
+      operationId: getWalletByPhoneNumber
+      summary: Find a wallet by its cell phone number
+      description: |
+        Resolves the phone number through the Redis phone-to-wallet catalog, with an in-memory
+        fallback and a database lookup on a cache miss.
+      responses:
+        '200':
+          description: Wallet found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/yanki/wallets/{walletId}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/WalletId'
+    post:
+      tags: [Yanki]
+      operationId: transferByPhone
+      summary: Send wallet balance to a phone number
+      description: |
+        Debits the sender and credits the wallet registered for the destination phone number in
+        one local R2DBC transaction. Insufficient balance, currency mismatch, unknown destination
+        or a self-transfer are rejected. banking.yanki.transfer-requested.v1 is published after
+        the transaction commits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '201':
+          description: Transfer requested
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/BusinessRuleViolation'
+  /api/v1/yanki/wallets/{walletId}/debit-card:
+    parameters:
+      - $ref: '#/components/parameters/WalletId'
+    post:
+      tags: [Yanki]
+      operationId: associateDebitCard
+      summary: Associate the wallet with a bank debit card
+      description: |
+        Uses the locally consumed banking.debit-card.created.v1 read model to link the wallet to
+        the PRIMARY account of the card. No REST call to ms-debit-card is made. Publishes
+        banking.yanki.wallet-associated.v1 with walletId, cardId and accountId so downstream
+        services can credit only that primary account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebitCardAssociationRequest'
+      responses:
+        '200':
+          description: Wallet associated with the primary account of the card
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/BusinessRuleViolation'
+
+components:
+  parameters:
+    WalletId:
+      name: walletId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PhoneNumber:
+      name: phoneNumber
+      in: path
+      required: true
+      description: Cell phone number registered on the wallet
+      schema:
+        type: string
+        minLength: 1
+        example: '51987654321'
+  responses:
+    BadRequest:
+      description: Invalid request (validation errors)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Concurrent modification (retry the request)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BusinessRuleViolation:
+      description: A business rule was violated
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    DocumentType:
+      type: string
+      enum: [DNI, CEX, PASSPORT]
+      description: Accepted identity document types
+      example: DNI
+    WalletCreateRequest:
+      type: object
+      required: [documentType, documentNumber, phoneNumber, imei, email]
+      properties:
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        documentNumber:
+          type: string
+          minLength: 1
+          maxLength: 32
+          example: '12345678'
+        phoneNumber:
+          type: string
+          minLength: 1
+          maxLength: 20
+          example: '51987654321'
+        imei:
+          type: string
+          minLength: 1
+          maxLength: 32
+          example: '490154203237518'
+        email:
+          type: string
+          format: email
+          maxLength: 120
+          example: user@example.com
+    WalletResponse:
+      type: object
+      required: [id, documentType, documentNumber, phoneNumber, imei, email, balance, currency,
+        createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        documentNumber:
+          type: string
+        phoneNumber:
+          type: string
+        imei:
+          type: string
+        email:
+          type: string
+        balance:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        cardId:
+          type: string
+          format: uuid
+          description: Debit card linked to the primary account, when associated
+        accountId:
+          type: string
+          format: uuid
+          description: Primary bank account credited by wallet loads
+        createdAt:
+          type: string
+          format: date-time
+    TransferRequest:
+      type: object
+      required: [destinationPhoneNumber, amount, currency]
+      properties:
+        destinationPhoneNumber:
+          type: string
+          minLength: 1
+          maxLength: 20
+          example: '51912345678'
+        amount:
+          $ref: '#/components/schemas/PositiveAmount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        description:
+          type: string
+          maxLength: 200
+          example: Wallet transfer
+    TransferReceipt:
+      type: object
+      required: [walletId, destinationPhoneNumber, amount, currency, correlationId, createdAt]
+      properties:
+        walletId:
+          type: string
+          format: uuid
+          description: Sender wallet identifier
+        destinationPhoneNumber:
+          type: string
+        amount:
+          $ref: '#/components/schemas/PositiveAmount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        description:
+          type: string
+        correlationId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    DebitCardAssociationRequest:
+      type: object
+      required: [cardId]
+      properties:
+        cardId:
+          type: string
+          format: uuid
+          description: Debit card consumed from banking.debit-card.created.v1
+    Currency:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      description: ISO 4217 currency code
+      default: PEN
+      example: PEN
+    Amount:
+      type: number
+      minimum: 0
+      multipleOf: 0.01
+      description: Decimal amount with two fraction digits (BigDecimal, not floating point)
+      example: 1250.50
+    PositiveAmount:
+      type: number
+      minimum: 0.01
+      multipleOf: 0.01
+      description: Strictly positive decimal amount with two fraction digits
+      example: 100.00
+    Problem:
+      type: object
+      description: RFC 7807 problem details
+      required: [status, title]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          example: about:blank
+        title:
+          type: string
+          example: Business rule violated
+        status:
+          type: integer
+          example: 422
+        detail:
+          type: string
+        instance:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        errors:
+          type: array
+          description: Field-level validation errors (400)
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string

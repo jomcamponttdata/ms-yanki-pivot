@@ -1,0 +1,50 @@
+@startuml 15-class-ms-yanki
+title ms-yanki - modelo de dominio (final)
+
+class "Wallet" as Wallet {
+  +id: UUID
+  +documentType: DocumentType
+  +documentNumber: String
+  +phoneNumber: String
+  +imei: String
+  +email: String
+  +balance: Money
+  +cardId: UUID
+  +accountId: UUID
+  +version: Long
+  +create(...)
+  +withCard(cardId, accountId)
+}
+class "Money" as Money {
+  +amount: BigDecimal
+  +currency: String
+  +covers(other): boolean
+  +subtract(other): Money
+}
+class "DebitCardSnapshot" as CardSnap {
+  +cardId: UUID
+  +customerId: UUID
+  +accountId: UUID
+  +primaryAccount: boolean
+}
+class "TransferReceipt" as Receipt
+interface "WalletRepositoryPort" as Port
+interface "WalletPhoneCachePort" as CachePort
+class "RedisWalletPhoneCacheAdapter" as Cache
+class "WalletApplicationService" as Svc
+class "DebitCardCreatedConsumer" as Consumer
+
+Wallet *-- Money
+Wallet ..> Receipt
+Port <|.. Cache
+Cache --> Port : yanki:wallet-phone:* (TTL)
+Svc --> Port
+Svc --> CachePort
+Consumer --> Svc
+Consumer ..> CardSnap
+
+note bottom of Wallet
+  El version se deja null en create() (factory)
+  para que Spring Data R2DBC haga INSERT.
+end note
+@enduml
